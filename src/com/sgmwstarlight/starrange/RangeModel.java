@@ -41,9 +41,6 @@ final class RangeModel {
     private double parkedSoc = Double.NaN, parkedRaw = Double.NaN;
     private long parkedAt;
     private double factoryAvg = Double.NaN;
-    // OEM energy-center 20 km rolling average, injected by RangeService each sample.
-    // Not persisted: a restart re-reads the current value from the car's database.
-    private double recentRate = Double.NaN;
     double instrumentKm = Double.NaN, availableKwh = Double.NaN, ratedKwh = Double.NaN;
     double lastFullKwh = Double.NaN;
     private double energyOdo;
@@ -152,19 +149,12 @@ final class RangeModel {
         return capacity > 0 ? 100 * capacity / initialKm : Double.NaN;
     }
 
-    /** Feed the OEM 20 km rolling consumption (kWh/100km); NaN falls back to learned rate. */
-    void recentRate(double rate) {
-        recentRate = rate >= 3 && rate <= 100 ? rate : Double.NaN;
-    }
-
     /**
-     * kWh/100km used for range. On Yunduo the OEM energy-center 20 km rolling
-     * average is the primary estimate: it reflects current speed, climate and
-     * road conditions directly. When that database is unavailable, fall back to
-     * the blended learned rate (long-term average + fading prior + recent window).
+     * Blended kWh/100km used for range. The long-term average is weighed
+     * against the fading prior by distance, then the recent window pulls it
+     * towards current conditions (heating, speed, season) by up to RECENT_SHARE.
      */
     double rate() {
-        if (Double.isFinite(recentRate)) return recentRate;
         double prior = priorRate(), longRate = history.average(), longKm = history.evidence();
         double priorKm = priorKm(), base;
         if (Double.isFinite(prior) && longKm > 0) base = (priorKm * prior + longKm * longRate) / (priorKm + longKm);
@@ -378,19 +368,6 @@ final class RangeModel {
         monthlyKwh = kwh;
         monthMeasured = true;
         monthCalibrated = true;
-    }
-
-    /**
-     * Reconcile the long-term average and the rolling window with the OEM
-     * counter difference over exactly the retained history distance. Heals the
-     * low readings left by drive-power-only integration, including old state.
-     */
-    void calibrateHistory(double kwh) {
-        if (!Double.isFinite(kwh) || kwh <= 0) return;
-        double km = history.distance();
-        if (km < 10) return; // same threshold as EnergyHistory.average()
-        history.calibrate(kwh);
-        energy.calibrate(100 * kwh / km);
     }
 
     boolean accept(Sample s) {

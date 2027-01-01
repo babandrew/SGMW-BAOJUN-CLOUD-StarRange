@@ -82,13 +82,12 @@ public final class RangeService extends Service {
         Sample s = car.sample();
         driveSampling = s.gear > 0 && s.gear != 10;
         double[] ec = EnergyCenterReader.state(this);
-        double recent20 = ec[0], oemX = ec[1], oemKwh = ec[2];
+        double oemX = ec[1], oemKwh = ec[2];
         // Yunduo's VEC_CURRENT_POWER only covers the drive unit and under-reports
         // pack use by ~45%. The OEM energy-center cumulative counter includes
         // climate and low-voltage loads; BatteryFlow reconciles its integral
         // against this meter on every sample.
         if (Double.isFinite(oemKwh)) { s.discharge = oemKwh; s.recovery = 0; }
-        model.recentRate(recent20);
         long uptime = SystemClock.elapsedRealtime();
         if (model.accept(s)) {
             goodAt = uptime;
@@ -118,11 +117,6 @@ public final class RangeService extends Service {
                     // month card, not a mix of drive power, regen and parked loads.
                     double monthKwh = EnergyCenterReader.kwhBetween(this, oemX - model.monthlyKm);
                     if (Double.isFinite(monthKwh)) model.calibrateMonth(monthKwh);
-                    // The chart's "平均" line and the blended-rate prior come
-                    // from the same long-term history; calibrate it too so the
-                    // whole screen shares one energy scale.
-                    double histKwh = EnergyCenterReader.kwhBetween(this, oemX - model.history.distance());
-                    if (Double.isFinite(histKwh)) model.calibrateHistory(histKwh);
                 } catch (RuntimeException e) {
                     Log.w(TAG, "Energy curve reconciliation skipped", e);
                 }
@@ -133,20 +127,20 @@ public final class RangeService extends Service {
                 store.save(model, journey);
                 saved = uptime;
             }
-            latest = new Reading(model, recent20);
+            latest = new Reading(model);
             double average = model.history.average();
             diagnostics = String.format(Locale.US,
                     "soc=%.1f rawSoc=%.1f odo=%.4f gear=%d charge=%d/%d/%d power=%.3fkW out=%.2f in=%.2f " +
                     "remaining=%.2f full=%.2f learned=%.2f cycles=%d dayKm=%.3f sinceKm=%.3f hasCharge=%b " +
                     "windowKm=%.3f avg=%.2f sampleTime=%d cltc=%.1f available=%.2f rated=%.2f " +
-                    "lastFull=%.2f usable=%.2f energyKm=%.2f rate=%.2f recent=%.2f factory=%.2f historyKm=%.3f historyAvg=%.2f " +
+                    "lastFull=%.2f usable=%.2f energyKm=%.2f rate=%.2f factory=%.2f historyKm=%.3f historyAvg=%.2f " +
                     "month=%d monthKm=%.3f monthKWh=%.3f " +
                     "netWh=%.3f recoveredWh=%.3f sessionRecoveredKWh=%.4f plugged=%b",
                     s.soc, s.rawSoc, s.odo, s.gear, s.chargeState, s.chargeLamp, s.cc, s.kw, s.discharge, s.recovery,
                     model.remainingKm(), model.fullKm(), model.learnedKm, model.cycles, model.dailyKm,
                     model.sinceKm, model.hasCharge, model.energy.distance(), model.average(), s.time,
                     model.instrumentKm, model.availableKwh, model.ratedKwh, model.lastFullKwh, model.remainingKwh(),
-                    model.energyKm(), model.rate(), recent20, s.factoryAvg, model.history.distance(), average,
+                    model.energyKm(), model.rate(), s.factoryAvg, model.history.distance(), average,
                     model.month, model.monthlyKm, model.monthMeasured ? model.monthlyKwh : Double.NaN,
                     model.flow.net*1000, model.flow.recovered*1000, sessionRecovered, model.charging)
                     + String.format(Locale.US, "\n    trip km=%.3f minutes=%.1f kWh=%.3f regen=%.3f aux=%.3f park=%.3f bins=%d"
@@ -199,6 +193,26 @@ public final class RangeService extends Service {
     @Override protected void dump(FileDescriptor fd, PrintWriter writer, String[] args) {
         if (args != null && args.length > 0 && "vhal".equals(args[0])) {
             writer.print(car.probe());
+            return;
+        }
+        if (args != null && args.length > 1 && "prop".equals(args[0])) {
+            // prop get <id>... | prop set <id> <value> [area]
+            try {
+                if ("set".equals(args[1]) && args.length >= 4) {
+                    int id = (int) Long.decode(args[2]).longValue();
+                    int value = Integer.parseInt(args[3]);
+                    int area = args.length > 4 ? Integer.parseInt(args[4]) : 0;
+                    writer.println("set 0x" + Integer.toHexString(id) + " area=" + area + " value=" + value
+                            + " -> " + car.setProp(id, area, value));
+                } else if ("get".equals(args[1])) {
+                    for (int i = 2; i < args.length; i++) {
+                        int id = (int) Long.decode(args[i]).longValue();
+                        writer.println("get 0x" + Integer.toHexString(id) + " -> " + car.prop(id, 0));
+                    }
+                }
+            } catch (RuntimeException e) {
+                writer.println("ERR " + e);
+            }
             return;
         }
         if (args != null && args.length > 0 && "log".equals(args[0])) {

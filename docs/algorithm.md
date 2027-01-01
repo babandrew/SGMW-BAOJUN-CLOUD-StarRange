@@ -113,6 +113,6 @@ adb shell dumpsys activity service com.sgmwstarlight.starrange/.RangeService log
 
 ## 测试
 
-- `./tests/run.sh`：454 条断言的离线测试，覆盖续航、学习、充电、跨日跨月、行程、存储与校准逻辑，不需要车机。
+- `./tests/run.sh`：440 条断言的离线测试，覆盖续航、学习、充电、跨日跨月、行程、存储与校准逻辑，不需要车机。
 - 云朵实车验收：`python tools/yunduo/verify_yunduo.py --host <车机IP> --port 5557`（20 项只读检查）。
 - 上游的渲染测试 `tests/render/` 已随悬浮窗组件一起移除。

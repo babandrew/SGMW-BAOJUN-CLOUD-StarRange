@@ -76,11 +76,11 @@
 
 详见 [数据口径与校准原理](calibration.md)，这里只列要点与实车对比：
 
-- **近 20 km 平均电耗**：`energycenter` 库 `Point` 表，`recent20 = (total_y_last − total_y_first) / (x_last − x_first) × 100`；DAC 需放开：父目录 755、db 644。
-- **预估续航**：`RangeModel.rate()` 优先 `recent20`（只接受 3–100），异常回退上游融合算法。实车 39.00 kWh / 12.49 → 312 km（CLTC 376）。
+- **近 20 km 平均电耗（仅用于对账）**：`energycenter` 库 `Point` 表，`recent20 = (total_y_last − total_y_first) / (x_last − x_first) × 100`；DAC 需放开：父目录 755、db 644。
+- **预估续航 / 近期电耗**：2026-12-31 起改回上游算法。`RangeModel.rate()` 用「先验 + 长期 + 最近 50 km 滚动窗口」融合，`Reading.avg` 显示 `RecentEnergy` 最近 50 km；`recent20` 只保留读取与日志，不再直接决定这两项。
 - **行程电耗**：`VEC_CURRENT_POWER` 只报驱动端，`BatteryFlow` 积分只有 OEM 净电量约 55%；`cltcKm` 原用 SOC 掉格 × CLTC 标度被放大约 2.3 倍。修复：用 `Point.total_y` 填 `s.discharge` 走计数器对账；每个新曲线点 `Journey.calibrate()` 幂等缩放分项；`Part.cltcKm = 100 × kwh ÷ 当前电耗率`。
 - **本月消耗电量**：改由 `EnergyCenterReader.kwhBetween(oemX − monthlyKm)` + `RangeModel.calibrateMonth()`；`kwhBetween` 有 `baseX − startX > 0.5 km` 边界，避免窗口超出曲线保留范围时把旧行驶算进本月。
-- **长期平均（图表「平均」）**：`calibrateHistory(kwhBetween(oemX − history.distance()))` → `EnergyHistory.calibrate()` 覆盖 `netKwh`（按 `min(km, MEMORY_KM)/km` 缩放）+ `RecentEnergy.calibrate()` 同步缩放滚动桶。
+- **长期平均（图表「平均」）**：`BatteryFlow` 每段按 OEM 计数器对账，`EnergyHistory` 直接累计 OEM 口径净电量；不再用 `calibrateHistory` 覆盖。
 
 实车对比（修复前 → 修复后）：
 
@@ -90,7 +90,7 @@
 | 本次行程 | 4.6 km / 2.5 km / 8.2 kWh/100km | 2.7 km / 2.5 km / 14.8 kWh/100km |
 | 本月消耗电量（8.8 km） | 1.5 kWh（约 17 kWh/100km，偏高 20–25%） | 与 OEM 差分一致 |
 | 长期平均（30.5 km） | 8.66 kWh/100km | 13.33 kWh/100km |
-| 近 20 km 电耗 / 预估续航 | — | 12.49 kWh/100km → 312 km（CLTC 376） |
+| 近 20 km 电耗 / 预估续航（旧口径） | — | 12.49 kWh/100km → 312 km（CLTC 376） |
 
 > 这些数字均来自同一辆云朵不同时间的实车截图/验收输出，见 `docs/verification-2026-12-29.txt` 与 `screenshots/yunduo/`。
 
@@ -130,7 +130,7 @@
 |---|---|
 | SOC / 可用电量 | 82.0% / 39.00 kWh |
 | 总里程 | 91,815.9 km |
-| 近 20 km 电耗 / 预估续航 / CLTC | 12.49 kWh/100km / 312 km / 376 km |
+| 近 20 km 电耗 / 预估续航 / CLTC（旧口径） | 12.49 kWh/100km / 312 km / 376 km |
 | 自上次充电后 | 30.48 km，4.045 kWh，13.27 kWh/100km，消耗续航 32.39 km |
 | 本月 | 30.48 km，4.064 kWh，13.33 kWh/100km |
 | 长期平均 | 13.33 kWh/100km |
@@ -141,7 +141,7 @@
 
 ## 5. 已知边界
 
-- 近 20 km 是滚动窗口，跑高速 / 山路会明显带动预估续航变化；停车开空调窗口不更新，但 SOC 与可用电量下降仍实时扣减续航。
+- 近期电耗是最近 50 km 滚动窗口，跑高速 / 山路会按权重带动预估续航变化；停车开空调窗口不更新，但 SOC 与可用电量下降仍实时扣减续航。
 - `HVAC_CURRENT_POWER` 可读（空调关闭时 `[0]`），但空调开关 / 风速 / 设定温度等只读属性需 `CONTROL_CAR_CLIMATE`，未放行；「空调与设备」当前由静止功率学习估算。
 - `ENVIROMENT_TMTEMPRATURE` 返回 0.0，车机未标定，未使用。
 - OEM 计数器把停车期间车机 + 空调 + 低压全部计入「驻车用电」，短途占比会偏高，连续行驶后回落。

@@ -19,7 +19,7 @@
 ```bash
 # 离线单元测试（不需要车机、不需要 Android SDK）
 ./tests/run.sh
-# → OK  454 assertions and driving replays
+# → OK  440 assertions and driving replays
 
 # Linux / macOS（默认 Build-Tools 34.0.0 + Platform android-33）
 ./build.sh
@@ -28,7 +28,7 @@
 ANDROID_HOME=/c/Android/Sdk BUILD_TOOLS=36.0.0 \
   PLATFORM='C:\Android\Sdk\platforms\android-36' \
   STARRANGE_KEYS='C:\Users\<你>\...\YunduoRange\build\keys' \
-  OUT="$PWD/prebuilt/YunduoRange-v1.0.0.apk" bash build.sh
+  OUT="$PWD/prebuilt/YunduoRange-v1.0.1.apk" bash build.sh
 ```
 
 `build.sh` 行为：
@@ -40,12 +40,13 @@ ANDROID_HOME=/c/Android/Sdk BUILD_TOOLS=36.0.0 \
 5. 签名：密钥目录 `STARRANGE_KEYS`（默认 `~/.android/StarRange`），首次构建自动 `keytool` 生成 `release.p12`（RSA 3072，`CN=StarRange`）与随机口令 `pass`；`apksigner sign --v4-signing-enabled false`；`apksigner verify`。
 6. 输出 `OUT`（默认 `dist/StarRange.apk`）并在同目录写 `SHA256SUMS`。
 
-> 签名密钥不入库（`.gitignore` 排除 `*.p12` / `*.jks` / `*.keystore`）。`prebuilt/YunduoRange-v1.0.0.apk` 由项目自有密钥（`CN=StarRange`）签名；自行构建会生成不同密钥，**覆盖安装前必须先卸载系统副本**，否则签名冲突。
+> 签名密钥不入库（`.gitignore` 排除 `*.p12` / `*.jks` / `*.keystore`）。`prebuilt/YunduoRange-v1.0.1.apk` 由项目自有密钥（`CN=StarRange`）签名；自行构建会生成不同密钥，**覆盖安装前必须先卸载系统副本**，否则签名冲突。
 
 当前发布包校验值：
 
 ```text
 10cf70c3a583de7bf169b01db3da194dc5505a5044272c5d4d1fa4bcedda1664 *YunduoRange-v1.0.0.apk
+47c580535af5d144d69c6606c8786b1f8a21e7890da03b34ac995090e63c0331 *YunduoRange-v1.0.1.apk
 ```
 
 （`prebuilt/SHA256SUMS` 与此一致。）
@@ -68,7 +69,7 @@ Sample RangeModel Reading RecentEnergy EnergyHistory BatteryFlow TripLog Journey
 | `journeys` `tripLog` | 行程分项、`cltcKm` 口径、行程日志 |
 | `adbShell` | `AdbShell` 协议解析与多 socket 名称解析 |
 
-当前断言数 **454**（移除悬浮窗 `BarVisibility` 组件后比上游 508 少 54 条，属预期）。修改算法请同步测试，保持 `OK  <N> assertions` 通过。
+当前断言数 **440**（移除悬浮窗 `BarVisibility` 组件后比上游 508 少 54 条，v1.0.1 改回上游续航/近期电耗逻辑再少 14 条，属预期）。修改算法请同步测试，保持 `OK  <N> assertions` 通过。
 
 ## 4. 源码地图（22 个文件，约 4,000 行）
 
@@ -76,14 +77,14 @@ Sample RangeModel Reading RecentEnergy EnergyHistory BatteryFlow TripLog Journey
 
 | 文件 | 行数 | 职责 |
 |---|---:|---|
-| `RangeModel.java` | 560 | 核心模型：采样校验、日/月/行程周期、电耗学习（先验+长期+近期）、预估续航（`rate()` / `remainingKm()` / `fullKm()`）、`calibrateMonth` / `calibrateHistory`、二进制持久化 |
+| `RangeModel.java` | 537 | 核心模型：采样校验、日/月/行程周期、电耗学习（先验+长期+近期，上游融合）、预估续航（`rate()` / `remainingKm()` / `fullKm()`）、`calibrateMonth`、二进制持久化 |
 | `VehicleReader.java` | 351 | 车辆读数：**全反射** `CarPropertyManager`，云朵 VHAL 映射、挡位/功率回退、`probe()` 全量 dump |
 | `Journey.java` | 337 | 本次行程 / 自上次充电后 `Span`/`Bin`/`Part` 累计、分项估算（驱动/空调/回收/驻车）、`calibrate()` 幂等缩放、`snapshot(model)` |
 | `MileageUi.java` | 319 | UI 工具箱：夜/日主题色、字体、矢量 glyph Path（`ROUTE/WHEEL/BATTERY/...`）、`text/line/mark/gap/lp/weighted/touch/round` 等布局辅助 |
 | `EnergyChart.java` | 311 | 能耗页曲线：续航/能耗双模式、柱状+折线、游标点按/滑动交互、平均参考线 |
 | `SummaryPage.java` | 256 | 行程汇总页：顶部预估/CLTC、本次行程、自上次充电后、生涯总计+徽章、近期电耗、当日、本月 |
 | `EnergyPage.java` | 250 | 行程能耗页：范围下拉、三项大数、续航/能耗切换、曲线、分项表（占比条）与提示 |
-| `RangeService.java` | 231 | 前台服务：采样循环（0.5/1/10 s）、注入 OEM 计数器与近 20 km、三个校准入口、落盘、`dumpsys [vhal\|log N]` |
+| `RangeService.java` | 245 | 前台服务：采样循环（0.5/1/10 s）、注入 OEM 计数器、两处校准入口（行程 / 本月）、落盘、`dumpsys [vhal\|log N]` |
 | `MainActivity.java` | 208 | Activity：顶部 inset 避让（102 px）、日夜栏色反射、能耗说明浮层、1 s 刷新循环、首次启动触发 `SelfInstall` |
 | `AutoGrant.java` | 159 | adbd 命令传输层：TCP `127.0.0.1:5557` / 共享他人 localabstract / 临时拉起本机 socket、`cleanUp()` |
 | `EnergyCenterReader.java` | 143 | OEM 能耗库：复制后只读打开、30 s 缓存 `{recent20, latestX, total_y}`、`kwhBetween(startX)` 带窗口边界 |
@@ -108,7 +109,7 @@ EnergyCenterReader ─────┤
 RangeService.sample() ──► RangeModel.accept(s) ──► Reading / Journey snapshot
      │  (注入 OEM 计数器、recent20)        │
      │                                    ├─► TripStore.save() 持久化
-     └─ 每个新曲线点：Journey.calibrate()、model.calibrateMonth()、model.calibrateHistory()
+     └─ 每个新曲线点：Journey.calibrate()、model.calibrateMonth()
                                           │
 MainActivity 每 1 s ──► Dashboard.update(Reading, Journey.Snapshot) ──► SummaryPage / EnergyPage
 ```
@@ -126,12 +127,12 @@ MainActivity 每 1 s ──► Dashboard.update(Reading, Journey.Snapshot) ─�
 
 ```bash
 # 1) 部署（只换 APK，不推白名单、不重启）
-STARRANGE_APK=prebuilt/YunduoRange-v1.0.0.apk \
+STARRANGE_APK=prebuilt/YunduoRange-v1.0.1.apk \
 python tools/yunduo/install_privapp.py --host <车机IP> --port 5557
 
 # 2) 实车验收（20 项只读）
 python tools/yunduo/verify_yunduo.py --host <车机IP> --port 5557 \
-        --apk prebuilt/YunduoRange-v1.0.0.apk --out verify_result.txt
+        --apk prebuilt/YunduoRange-v1.0.1.apk --out verify_result.txt
 
 # 3) 可选：只读监测 / 全量 VHAL 探测
 python tools/yunduo/monitor_yunduo.py --host <车机IP> --interval 1

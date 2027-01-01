@@ -196,16 +196,6 @@ public class RangeTest {
         same(m.remainingKm(),baseline);
         for(int i=1;i<60;i++)push(m,measured(i,0,45,22.4));
         same(m.remainingKm(),baseline);
-        // Yunduo: OEM 20 km rolling consumption overrides the learned rate,
-        // and NaN falls back to the original blended estimate.
-        m.recentRate(13.35);
-        same(m.rate(),13.35);
-        same(m.energyKm(),100*22.4/13.35);
-        same(m.remainingKm(),baseline);
-        m.recentRate(2.0);
-        same(m.rate(),prior+0.30*(15-prior)); // implausible recent consumption is ignored
-        m.recentRate(Double.NaN);
-        same(m.rate(),prior+0.30*(15-prior));
         same(restore(save(m)).remainingKm(),baseline);
         m.energy.add(50,10);
         same(m.rate(),prior+0.5*(20-prior));
@@ -231,7 +221,7 @@ public class RangeTest {
         push(m,measured(17000,250,0,0));
         same(m.remainingKm(),0);
         ok(Reading.message(true).equals("将显示车辆仪表屏续航里程"),"CLTC feedback");
-        ok(Reading.message(false).equals("将根据近 20 km 平均电耗估算续航里程"),"estimate feedback");
+        ok(Reading.message(false).equals("将根据车辆实时状态显示预估续航里程"),"estimate feedback");
     }
 
     // Same odometer and SOC trajectory, different net battery use. No deep cycles.
@@ -410,33 +400,6 @@ public class RangeTest {
         m.calibrateMonth(Double.NaN); m.calibrateMonth(-1);
         same(m.monthlyKwh, 0.020);
         ok(new Reading(m).used.equals("0.0"), "calibrated month energy is displayed");
-    }
-
-    private static void historyCalibration() throws Exception {
-        RangeModel m = new RangeModel();
-        // 12 km of ordinary driving builds the long-term average from power only.
-        for (int i = 0; i <= 720; i++) {
-            Sample s = measured(i, i / 60.0, 60, 30);
-            s.gear = 12; s.kw = 9;
-            push(m, s);
-        }
-        double km = m.history.distance();
-        ok(km >= 10, "history evidence built");
-        ok(Double.isFinite(m.history.average()), "power-derived long-term average exists");
-        double oem = km * 13.3 / 100; // counter difference over exactly this span
-        m.calibrateHistory(oem);
-        near(m.history.average(), 13.3, 0.01, "long-term average uses the OEM counter");
-        near(m.average(), 13.3, 0.05, "rolling window shares the same energy scale");
-        ok(new Reading(m, Double.NaN).longRate.equals("13.3"), "chart average label is calibrated");
-        m.calibrateHistory(oem);
-        near(m.history.average(), 13.3, 0.01, "history calibration is idempotent");
-        m.calibrateHistory(Double.NaN); m.calibrateHistory(-1);
-        near(m.history.average(), 13.3, 0.01, "invalid counter is ignored");
-        RangeModel r = restore(save(m));
-        near(r.history.average(), 13.3, 0.01, "calibrated history survives restart");
-        // A higher counter reading (new curve point) replaces, never adds.
-        m.calibrateHistory(oem * 1.02);
-        near(m.history.average(), 13.566, 0.02, "each new point replaces the span energy");
     }
 
     private static void regeneration() throws Exception {
@@ -987,7 +950,7 @@ public class RangeTest {
 
     public static void main(String[] args) throws Exception {
         TimeZone.setDefault(TimeZone.getTimeZone("Asia/Shanghai"));
-        gauge(); day(); learning(); parked(); energy(); dynamic(); longTerm(); monthly(); monthCalibration(); historyCalibration();
+        gauge(); day(); learning(); parked(); energy(); dynamic(); longTerm(); monthly(); monthCalibration();
         regeneration(); upgrade(); energyDomain(); firstLaunch(); coldNight(); journeys(); tripLog(); adbShell();
         if(args.length>0) {
             RangeModel m=restore(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(args[0])));

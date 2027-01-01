@@ -14,16 +14,13 @@ final class Reading {
         return Double.isFinite(x) ? String.format(Locale.US, "%.1f", x) : "—";
     }
 
-    Reading(RangeModel m) { this(m, Double.NaN); }
-
-    Reading(RangeModel m, double recent20) {
+    Reading(RangeModel m) {
         soc = m == null ? -1 : (int)Math.round(m.lastSoc);
         percent = m == null ? "—" : Integer.toString(soc);
         remaining = m == null ? "—" : Long.toString(Math.round(m.remainingKm()));
         instrument = m == null || !Double.isFinite(m.instrumentKm) ? "—" : Integer.toString((int)m.instrumentKm);
         charging = m != null && m.charging;
-        avg = Double.isFinite(recent20) ? decimal(recent20)
-                : (m == null ? "—" : decimal(m.average()));
+        avg = m == null ? "—" : decimal(m.average());
         today = m == null ? "—" : decimal(m.dailyKm);
         since = m == null ? "—" : decimal(m.sinceKm);
         monthly = m == null ? "—" : decimal(m.monthlyKm);
@@ -40,7 +37,7 @@ final class Reading {
     String distance(boolean cltc) { return cltc ? instrument : remaining; }
     static String title(boolean cltc) { return cltc ? "CLTC续航" : "预估续航"; }
     static String message(boolean cltc) {
-        return cltc ? "将显示车辆仪表屏续航里程" : "将根据近 20 km 平均电耗估算续航里程";
+        return cltc ? "将显示车辆仪表屏续航里程" : "将根据车辆实时状态显示预估续航里程";
     }
 
     boolean matches(Reading other) {

@@ -1,5 +1,15 @@
 # 更新记录
 
+## v1.0.1（2026-12-31）
+
+- **预估续航改回上游算法**：`RangeModel.rate()` 恢复「先验 + 长期平均 + 最近 50 km 滚动窗口」融合，删除 `recentRate` 字段与注入逻辑；`Reading.message()` 文案恢复「将根据车辆实时状态显示预估续航里程」。
+- **近期电耗改回上游算法**：`Reading.avg` 恢复 `RecentEnergy.average()`，`SummaryPage` 卡片文案改回「最近 50 km」。
+- 删除 `RangeModel.calibrateHistory()`、`EnergyHistory.calibrate()`、`RecentEnergy.calibrate()`；`RangeService` 不再向模型注入 `recent20`，`dumpsys` 诊断行去掉 `recent=`。
+- 保留：OEM `Point.total_y` 计数器口径（行程能耗 / 本月电量 / 长期平均）、`Journey.calibrate()`、`RangeModel.calibrateMonth()`、`EnergyCenterReader`。
+- 诊断：`dumpsys ... prop get/set <id>` 透传 `CarPropertyManager.getIntProperty/setIntProperty`（排查脱手提醒时加入）。
+- 版本号 `versionCode 29 / versionName 1.0.1`；单元测试 454 → 440 条；`tools/yunduo/verify_yunduo.py` 断言改为「预估续航按融合电耗估算」。
+- 预编译包：`prebuilt/YunduoRange-v1.0.1.apk`。
+
 ## v1.0.0（2026-12-29）
 
 首个开源发布：**五菱宝骏云朵车机续航与能耗统计 App（YunduoRange）**，基于上游 [StarRange v0.1.1](https://github.com/Echan1208/SGMW-Starlight_StarRange)（`101b199`，MIT）。

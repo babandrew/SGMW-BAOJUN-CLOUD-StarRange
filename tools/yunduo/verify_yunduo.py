@@ -53,8 +53,11 @@ def default_apk():
 
 
 def run(*args):
-    p = subprocess.run([ADB, *args], capture_output=True, text=True,
-                       encoding="utf-8", errors="replace")
+    try:
+        p = subprocess.run([ADB, *args], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=40)
+    except subprocess.TimeoutExpired:
+        return "TIMEOUT"
     return (p.stdout + p.stderr).strip()
 
 
@@ -96,16 +99,28 @@ def main():
     check("priv-app 部署与哈希一致", bool(local_sha) and remote_sha == local_sha,
           f"local={local_sha[:16]} remote={remote_sha[:16]}")
 
-    wl = run("-s", target, "shell", "cat", WHITELIST)
-    check("权限白名单已写入", PKG in wl and "CAR_VENDOR_EXTENSION" in wl,
-          f"size={len(wl)}")
+    wl = ""
+    for wl_path in (WHITELIST, "/system/etc/permissions/privapp-permissions-starrange.xml"):
+        text = run("-s", target, "shell", "cat", wl_path)
+        if PKG in text and "CAR_VENDOR_EXTENSION" in text:
+            wl = text
+            break
+    check("权限白名单已写入", bool(wl), f"size={len(wl)}")
 
-    pkg_dump = run("-s", target, "shell", "dumpsys", "package", PKG)
+    pkg_dump = ""
+    for _ in range(3):
+        pkg_dump = run("-s", target, "shell", "dumpsys", "package", PKG)
+        if "versionName" in pkg_dump:
+            break
     granted = {p: f"{p}: granted=true" in pkg_dump for p in REQUIRED_PERMS}
     for p in REQUIRED_PERMS:
         check(p.split(".")[-1], granted[p])
 
-    svc = run("-s", target, "shell", "dumpsys", "activity", "service", f"{PKG}/.RangeService")
+    svc = ""
+    for _ in range(3):
+        svc = run("-s", target, "shell", "dumpsys", "activity", "service", f"{PKG}/.RangeService")
+        if "soc=" in svc:
+            break
     m = re.search(r"soc=([\d.]+).*?odo=([\d.]+).*?remaining=([\d.]+)", svc)
     check("RangeService 续航采样有效", bool(m),
           f"soc={m.group(1)} odo={m.group(2)} remaining={m.group(3)}" if m else "no valid sample")
@@ -114,15 +129,25 @@ def main():
     m20 = re.search(r"EnergyCenter recent20=([\d.]+) kWh/100km", log)
     check("近 20 km 平均能耗已读取", bool(m20), f"{m20.group(1)} kWh/100km" if m20 else "EnergyCenter unavailable")
 
-    mrate = re.search(r"usable=([\d.]+).*?energyKm=([\d.]+) rate=([\d.]+) recent=([\d.]+)", svc)
-    if mrate and m20:
-        usable, energy_km, rate, recent = map(float, mrate.groups())
-        r20 = float(m20.group(1))
-        ok = abs(rate - r20) < 0.05 and abs(energy_km - 100 * usable / r20) < 1.0
-        check("预估续航按近 20 km 电耗估算", ok,
-              f"usable={usable:.2f} rate={rate:.2f} recent={recent:.2f} energyKm={energy_km:.2f}")
+    mrate = re.search(r"usable=([\d.]+|NaN).*?energyKm=([\d.]+|NaN) rate=([\d.]+)", svc)
+    blended = None
+    if mrate:
+        usable_s, energy_s, rate_s = mrate.groups()
+        blended = float(rate_s)
+        if usable_s != "NaN" and energy_s != "NaN":
+            usable, energy_km = float(usable_s), float(energy_s)
+            ok = 3 <= blended <= 100 and abs(energy_km - 100 * usable / blended) < 1.0
+            check("预估续航按融合电耗估算", ok,
+                  f"usable={usable:.2f} rate={blended:.2f} energyKm={energy_km:.2f}")
+        else:
+            # 上游校验会拒绝与 SOC 偏差 >25% 的 BMS 可用电量（云朵低 SOC 时
+            # ratedKwh 跟着剩余电量走），此时续航按 SOC 兜底，只校验融合电耗有效。
+            mr = re.search(r"remaining=([\d.]+)", svc)
+            ok = 3 <= blended <= 100 and bool(mr) and float(mr.group(1)) > 0
+            check("预估续航按融合电耗估算", ok,
+                  f"rate={blended:.2f} remaining={mr.group(1) if mr else '?'} (SOC 兜底)")
     else:
-        check("预估续航按近 20 km 电耗估算", False, "rate/recent missing")
+        check("预估续航按融合电耗估算", False, "rate missing")
 
     mg = re.search(r"gear=(-?\d+).*?power=([\d.-]+)kW", svc)
     check("云朵挡位映射与驻车功率有效",
@@ -138,17 +163,16 @@ def main():
           f"cumulative={mo.group(1)} kWh" if mo else "energy-center counter missing")
 
     ms = re.search(r"\| since km=([\d.]+) measured=([\d.]+) kWh=([\d.]+)", svc)
-    if ms and m20:
+    if ms and blended:
         km, measured, kwh = map(float, ms.groups())
-        r20 = float(m20.group(1))
         trip_rate = 100 * kwh / measured if measured > 0.3 else 0
-        range_used = 100 * kwh / r20
-        ok = 3 <= trip_rate <= 30 and abs(trip_rate - r20) < 0.5 * r20 \
+        range_used = 100 * kwh / blended
+        ok = 3 <= trip_rate <= 30 and abs(trip_rate - blended) < 0.5 * blended \
              and abs(range_used - km) < 0.5 * max(km, 0.1)
         check("行程能耗与消耗续航口径自洽", ok,
-              f"since={km:.2f}km kWh={kwh:.3f} rate={trip_rate:.2f} used={range_used:.2f}km recent20={r20:.2f}")
+              f"since={km:.2f}km kWh={kwh:.3f} rate={trip_rate:.2f} used={range_used:.2f}km rate={blended:.2f}")
     else:
-        check("行程能耗与消耗续航口径自洽", False, "since statistics or recent20 missing")
+        check("行程能耗与消耗续航口径自洽", False, "since statistics or rate missing")
 
     mm = re.search(r"monthKm=([\d.]+) monthKWh=([\d.]+|NaN)", svc)
     if mm and mm.group(2) != "NaN" and m20:
@@ -193,7 +217,7 @@ def main():
           f"title_y={mt.group(1)}" if mt else "title not found")
 
     crash = log
-    fatal = [l for l in crash.splitlines() if "FATAL EXCEPTION" in l or "AndroidRuntime" in l and "com.sgmwstarlight.starrange" in l]
+    fatal = [l for l in crash.splitlines() if "Process: com.sgmwstarlight.starrange" in l]
     check("无闪退 FATAL EXCEPTION", not fatal, f"count={len(fatal)}")
 
     ok = all(results.values())

@@ -1,0 +1,33 @@
+# YunduoRange v1.0.1 实车验收记录
+# 日期: 2026-12-31  车辆: 宝骏云朵 (Android 9 / API 28 / MT8666)
+# APK: prebuilt/YunduoRange-v1.0.1.apk
+# SHA-256: 47c580535af5d144d69c6606c8786b1f8a21e7890da03b34ac995090e63c0331
+# 命令: python tools/yunduo/verify_yunduo.py --host <车机IP> --port 5557
+# 说明: 只读校验，不修改车机；私有地址已脱敏。
+# 备注: 实车 SOC 30%，上游可用电量校验（与 SOC 偏差 >25%）拒绝 BMS 值，续航走 SOC 兜底；融合电耗 11.15 kWh/100km。
+
+===== 宝骏云朵 StarRange 实车验收 =====
+target: <车机IP>:5557
+adb connect: already connected to <车机IP>:5557
+[PASS] ADB 连通                                 state=device boot=1
+[PASS] priv-app 部署与哈希一致                       local=47c580535af5d144 remote=47c580535af5d144
+[PASS] 权限白名单已写入                               size=23461
+[PASS] CAR_VENDOR_EXTENSION                   
+[PASS] CAR_MILEAGE                            
+[PASS] CAR_INFO                               
+[PASS] CAR_SPEED                              
+[PASS] CAR_ENERGY                             
+[PASS] RangeService 续航采样有效                    soc=30.0 odo=91911.2656 remaining=37.93
+[PASS] 近 20 km 平均能耗已读取                        14.04 kWh/100km
+[PASS] 预估续航按融合电耗估算                            rate=11.15 remaining=37.93 (SOC 兜底)
+[PASS] 云朵挡位映射与驻车功率有效                          gear=10 power=0.288kW
+[PASS] 空调与设备估算已学习                             auxKw=0.29
+[PASS] OEM 累计电量计数器已接入                         cumulative=283.77 kWh
+[PASS] 行程能耗与消耗续航口径自洽                          since=125.83km kWh=16.066 rate=12.77 used=144.09km rate=11.15
+[PASS] 本月消耗电量与里程口径自洽                          month=125.83km kWh=18.865 rate=14.99 recent20=14.04
+[PASS] 长期平均电耗与 OEM 口径自洽                       history=125.77km avg=12.77 recent20=14.04
+[PASS] HVAC_CURRENT_POWER 可读                  HVAC_CURRENT_POWER=[0]
+[PASS] 顶部状态栏无遮挡                               title_y=126
+[PASS] 无闪退 FATAL EXCEPTION                    count=0
+
+VERDICT: CAR_DATA_OK

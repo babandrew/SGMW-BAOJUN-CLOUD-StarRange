@@ -42,10 +42,10 @@
 ## 数据与口径
 
 **Q：预估续航怎么算的？和仪表 CLTC 为什么差这么多？**
-`预估续航 = 可用能量 ÷ 近 20 km 平均电耗 × 100`，CLTC 是原车按标称工况给的值。两者不同恰恰是价值所在 —— 实际电耗高时预估低于 CLTC，反之亦然。详见[数据口径与校准原理](calibration.md)。
+`预估续航 = 可用能量 ÷ 融合电耗 × 100`。融合电耗沿用上游 StarRange 算法：先验（CLTC×75%）+ 长期平均 + 最近 50 km 滚动窗口按里程加权，当前路况最多占 50%。CLTC 是原车按标称工况给的值，两者不同恰恰是价值所在 —— 实际电耗高时预估低于 CLTC，反之亦然。详见[数据口径与校准原理](calibration.md)。
 
 **Q：近期电耗显示 `—`？**
-OEM 能耗库读不到，或近 20 km 有效区间不足 1 km。先查数据库读取权限（`chmod 755/644`），或看 `adb logcat -d -s StarRange:V | grep EnergyCenter` 的报错。
+最近 50 km 窗口内有效里程不足 3 km，或这段里程缺少电量读数。跑几公里后再看；若一直为 `—`，看 `adb logcat -d -s StarRange:V` 的采样日志。
 
 **Q：「消耗续航」和「实际行驶」哪个才对？**
 「消耗续航」= 这段路消耗的净电量按当前电耗率折算的公里数；「实际行驶」= 里程表差。两者接近说明当前电耗率与这段路实际电耗一致；差很多时看「行驶能耗」是否明显偏离「近期电耗」。两者都来自同一个 OEM 计数器。
@@ -68,8 +68,8 @@ VHAL 只有 `HVAC_CURRENT_POWER`（空调关时为 0），没有完整的空调�
 ```bash
 ./tests/run.sh
 ANDROID_HOME=/c/Android/Sdk BUILD_TOOLS=36.0.0 PLATFORM='C:\Android\Sdk\platforms\android-36' \
-  STARRANGE_KEYS='<仓库>/build/keys' OUT="$PWD/prebuilt/YunduoRange-v1.0.0.apk" bash build.sh
-STARRANGE_APK=prebuilt/YunduoRange-v1.0.0.apk python tools/yunduo/install_privapp.py --host <车机IP> --port 5557
+  STARRANGE_KEYS='<仓库>/build/keys' OUT="$PWD/prebuilt/YunduoRange-v1.0.1.apk" bash build.sh
+STARRANGE_APK=prebuilt/YunduoRange-v1.0.1.apk python tools/yunduo/install_privapp.py --host <车机IP> --port 5557
 python tools/yunduo/verify_yunduo.py --host <车机IP> --port 5557
 ```
 

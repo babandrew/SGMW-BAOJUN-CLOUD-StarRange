@@ -14,7 +14,7 @@
 | adbd 以 root 运行 | `adb -s <车机IP>:5557 shell id` | `uid=0(root)` |
 | 车机已开无线 ADB | `adb connect <车机IP>:5557` | `connected to <车机IP>:5557` |
 | 系统应用签名 / 权限方式可用 | `adb -s <车机IP>:5557 shell getprop ro.build.type` | `userdebug` |
-| 应用已安装 | `adb -s <车机IP>:5557 shell dumpsys package com.sgmwstarlight.starrange \| grep versionName` | `versionName=1.0.0`（首次安装前为空） |
+| 应用已安装 | `adb -s <车机IP>:5557 shell dumpsys package com.sgmwstarlight.starrange \| grep versionName` | `versionName=1.0.1`（首次安装前为空） |
 
 `<车机IP>` 是车机在你所在网络里的地址（车机热点或同一局域网）。端口固定 `5557`。
 
@@ -28,7 +28,7 @@
 
 ### 步骤
 
-1. 把 [`prebuilt/YunduoRange-v1.0.0.apk`](../prebuilt/YunduoRange-v1.0.0.apk) 拷到 U 盘，插到车机上，用文件管理器点击安装；或 `adb -s <车机IP>:5557 install -r YunduoRange-v1.0.0.apk`（普通安装，先装到 `/data/app`）。
+1. 把 [`prebuilt/YunduoRange-v1.0.1.apk`](../prebuilt/YunduoRange-v1.0.1.apk) 拷到 U 盘，插到车机上，用文件管理器点击安装；或 `adb -s <车机IP>:5557 install -r YunduoRange-v1.0.1.apk`（普通安装，先装到 `/data/app`）。
 2. 打开桌面 **「里程记录」**。
 3. 出现「云朵车机适配」弹窗 → 点 **一键完成适配**。
 4. 等待「正在完成车机适配」→ 提示「适配完成，车机即将重启」→ 车机自动重启（约 1 分钟）。
@@ -74,7 +74,7 @@ adb -s <车机IP>:5557 pull /system/etc/permissions/privapp-permissions-platform
 python tools/yunduo/merge_whitelist.py
 
 # ③ 部署 APK + 白名单并重启（--whitelist 才会推白名单并重启）
-STARRANGE_APK=prebuilt/YunduoRange-v1.0.0.apk \
+STARRANGE_APK=prebuilt/YunduoRange-v1.0.1.apk \
 python tools/yunduo/install_privapp.py --whitelist --host <车机IP> --port 5557
 ```
 
@@ -85,7 +85,7 @@ python tools/yunduo/install_privapp.py --whitelist --host <车机IP> --port 5557
 ### 2) 后续更新 APK（只换包，不动白名单、不重启）
 
 ```bash
-STARRANGE_APK=prebuilt/YunduoRange-v1.0.0.apk \
+STARRANGE_APK=prebuilt/YunduoRange-v1.0.1.apk \
 python tools/yunduo/install_privapp.py --host <车机IP> --port 5557
 ```
 
@@ -129,7 +129,7 @@ python tools/yunduo/verify_yunduo.py --host <车机IP> --port 5557
 ```bash
 adb -s <车机IP>:5557 shell "mount -o remount,rw /"
 adb -s <车机IP>:5557 shell "mkdir -p /system/priv-app/StarRange"
-adb -s <车机IP>:5557 push prebuilt/YunduoRange-v1.0.0.apk /system/priv-app/StarRange/StarRange.apk
+adb -s <车机IP>:5557 push prebuilt/YunduoRange-v1.0.1.apk /system/priv-app/StarRange/StarRange.apk
 adb -s <车机IP>:5557 push tools/yunduo/privapp-permissions-starrange.xml /system/etc/permissions/privapp-permissions-starrange.xml
 adb -s <车机IP>:5557 shell "chmod 755 /system/priv-app/StarRange; chmod 644 /system/priv-app/StarRange/StarRange.apk /system/etc/permissions/privapp-permissions-starrange.xml"
 adb -s <车机IP>:5557 shell "chmod 755 /data/data/com.sgmw.lingos.setting /data/data/com.sgmw.lingos.setting/databases; chmod 644 /data/data/com.sgmw.lingos.setting/databases/energycenter*"

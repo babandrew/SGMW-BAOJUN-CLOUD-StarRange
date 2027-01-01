@@ -79,7 +79,7 @@ final class SummaryPage extends LinearLayout {
 
         LinearLayout bottom = ui.line(false);
         LinearLayout box = card("近期电耗", PULSE, ui.blue, false);
-        row(box).addView(recent = new Small("最近 20 km", "kWh/100km"), weighted(0, MATCH, 1));
+        row(box).addView(recent = new Small("最近 50 km", "kWh/100km"), weighted(0, MATCH, 1));
         bottom.addView(box, weighted(0, MATCH, 1));
         ui.gap(bottom, 22, 1);
         box = card("当日里程", CALENDAR, ui.blue, false);

@@ -314,6 +314,39 @@ final class VehicleReader {
         return s;
     }
 
+    /** Active read of one int VHAL property (dumpsys diagnostics / hidden switches). */
+    String prop(int id, int area) {
+        Object p = properties;
+        Method get = getProperty;
+        if (p == null || get == null) return "CarPropertyManager unavailable";
+        try {
+            Object v = get.invoke(p, id, area);
+            if (v == null) return "null";
+            Object value = v.getClass().getMethod("getValue").invoke(v);
+            Object status = v.getClass().getMethod("getStatus").invoke(v);
+            if (value instanceof int[]) return java.util.Arrays.toString((int[]) value) + " status=" + status;
+            return String.valueOf(value) + " status=" + status;
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            return "ERR " + e.getCause();
+        } catch (Exception e) {
+            return "ERR " + e;
+        }
+    }
+
+    /** Write one int VHAL property; returns the boolean reported by CarPropertyManager. */
+    String setProp(int id, int area, int value) {
+        Object p = properties;
+        if (p == null) return "CarPropertyManager unavailable";
+        try {
+            Method set = p.getClass().getMethod("setIntProperty", int.class, int.class, int.class);
+            return String.valueOf(set.invoke(p, id, area, value));
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            return "ERR " + e.getCause();
+        } catch (Exception e) {
+            return "ERR " + e;
+        }
+    }
+
     /** Active reads of optional Yunduo VHAL properties that produce no events. */
     String probe() {
         int[] ids = {YD_HVAC_CURRENT_POWER, YD_ENV_TEMP, YD_HVAC_POWER_ON, YD_HVAC_AC_ON,

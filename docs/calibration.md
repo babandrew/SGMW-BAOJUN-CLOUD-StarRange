@@ -79,15 +79,9 @@
 
 ### 现象 4：长期平均 8.7 偏低（应为 13.3）
 
-- 旧逻辑：图表「平均 x.x kWh/100km」取 `RangeModel.average()` ← `EnergyHistory.average()`，其 `netKwh` 同样来自功率积分（只有真实值的 ~55%）。
-- 修复（`RangeModel.calibrateHistory`）：
-  ```java
-  double histKwh = EnergyCenterReader.kwhBetween(this, oemX - model.history.distance());
-  if (Double.isFinite(histKwh)) model.calibrateHistory(histKwh);
-  ```
-  - `EnergyHistory.calibrate(net)`：`netKwh = net × min(km, MEMORY_KM) / km`，并把 `waitingKwh` 清零——与 `average()` 用 `min(km, MEMORY_KM)` 作分母的记忆衰减口径一致。
-  - `RecentEnergy.calibrate(targetRate)`：按 `targetRate / average()` 缩放全部滚动桶（系数限 0.5–3），让融合先验与卡片同标度。
-  - 长期窗口不足 10 km 时不校准（与 `average()` 启用阈值一致）。
+- 旧逻辑：图表「平均 x.x kWh/100km」取 `RangeModel.average()` ← `EnergyHistory.average()`，其 `netKwh` 来自功率积分（只有真实值的 ~55%）。
+- 修复：`RangeService.sample()` 把 OEM 累计计数器喂给 `Sample.discharge` 后，`BatteryFlow` 每段都按 OEM 计数器对账，`EnergyHistory` 与 `RecentEnergy` 拿到的都是 OEM 口径的净电量，长期平均自然回到 ~13.3。
+- 2026-12-31 起，预估续航与近期电耗改回上游算法：删除 `calibrateHistory` / `EnergyHistory.calibrate` / `RecentEnergy.calibrate`，不再用区间差分覆盖长期与滚动窗口；两者直接使用上游融合结果（见第 5 节）。
 - 结果：实车「平均」由 8.66 → **13.33**，与 OEM 差分一致。
 
 ## 4. 校准后的口径关系（互相验算）
@@ -96,32 +90,43 @@
 
 | 指标 | 公式 | 实车数值（2026-12-29） |
 |---|---|---|
-| 近 20 km 电耗 | `(T − total_y(first ≥ X−20)) / Δx × 100` | 12.49 kWh/100km |
-| 预估续航 | `100 × 可用能量(39.00) / 12.49` | 312.16 km |
+| 近 20 km 电耗（仅用于对账） | `(T − total_y(first ≥ X−20)) / Δx × 100` | 12.49 kWh/100km |
+| 预估续航 | `100 × 可用能量(39.00) / rate()`（上游融合电耗） | 以当前 `rate` 为准 |
 | 自上次充电后 · 行驶能耗 | `ΔT(odo − since.km) / since.km × 100` | `4.045 / 30.48 × 100 = 13.27` |
-| 自上次充电后 · 消耗续航 | `100 × 4.045 / 12.49` | 32.39 km |
+| 自上次充电后 · 消耗续航 | `100 × 4.045 / rate()` | `100 × 4.045 / 13.3 ≈ 30.4 km` |
 | 本月消耗电量 | `ΔT(odo − monthlyKm)` | 4.064 kWh（本月 30.48 km → 13.33 kWh/100km） |
-| 长期平均（图表参考线） | `calibrateHistory(ΔT(odo − history.distance()))` | 13.33 kWh/100km |
+| 长期平均（图表参考线） | 上游 `EnergyHistory`（净电量 ÷ 里程） | 以运行时 `historyAvg` 为准 |
 | 行程分项合计 | `驱动 + 空调 + 驻车 − 回收` 经同一 `factor` 缩放 | 5.58 + 1.52 + 2.60 − 3.06 ≈ 4.05 kWh（分项覆盖区间略有差异） |
 
 对应验收断言（`tools/yunduo/verify_yunduo.py`）：
 
-- `行程能耗与消耗续航口径自洽`：`3 ≤ 行驶能耗 ≤ 30`，`|行驶能耗 − 近20km| < 0.5 × 近20km`，`|100×kWh/近20km − 消耗续航| < 0.5 × 消耗续航`。
+- `预估续航按融合电耗估算`：`3 ≤ rate ≤ 100` 且 `energyKm ≈ 100 × usable / rate`。
+- `行程能耗与消耗续航口径自洽`：`3 ≤ 行驶能耗 ≤ 30`，`|行驶能耗 − 融合电耗| < 0.5 × 融合电耗`，`|100×kWh/融合电耗 − 消耗续航| < 0.5 × 消耗续航`。
 - `本月消耗电量与里程口径自洽`：`3 ≤ 100×monthKWh/monthKm ≤ 30` 且与近 20 km 同量级。
 - `长期平均电耗与 OEM 口径自洽`：`historyKm ≥ 10` 且 `3 ≤ avg ≤ 30` 且与近 20 km 同量级。
 
-## 5. 预估续航为什么优先用近 20 km
+## 5. 预估续航与近期电耗：已改回上游算法
 
-`RangeModel.rate()`：
+2026-12-31 起，`RangeModel.rate()` 恢复上游 StarRange 的实现，不再优先采用 OEM 近 20 km 电耗：
 
 ```java
-if (Double.isFinite(recentRate)) return recentRate;   // 云朵：直接用 OEM 近 20 km
-// 读不到 OEM 库时才走上游融合：先验(CLTC×75%) + 长期 + 最近50km 滚动
+double rate() {
+    double prior = priorRate(), longRate = history.average(), longKm = history.evidence();
+    ...
+    double recent = energy.average();
+    if (Double.isFinite(recent)) {
+        double share = RECENT_SHARE * Math.min(1, energy.measuredDistance() / RecentEnergy.WINDOW);
+        ...
+        base += share * (clip(recent, 0.6 * base, 1.6 * base) - base);
+    }
+    return base >= 3 && base <= 100 ? base : Double.NaN;
+}
 ```
 
-- 近 20 km 直接反映当前路况、气温、空调负载，比「先验 + 长期 + 最近 50 km」更快跟随驾驶风格。
-- 合理范围过滤：`recentRate(rate)` 只接受 `3 ≤ rate ≤ 100`，异常（如长下坡出现负值或超大值）回退融合算法。
-- `Reading.avg`（行程汇总的「近期电耗」）直接显示 `recent20`，与预估续航用的 `rate` 是同一个数，所以「近期电耗 × 可用能量」口算即可验证预估续航。
+- 融合顺序：先验（CLTC×75%）按 `PRIOR_KM=50` km 证据衰减 → 长期平均（`EnergyHistory`）→ 最近 50 km 滚动窗口（`RecentEnergy`，满 50 km 时占 50%，样本少按比例降低，并限制在 0.6–1.6 倍）。
+- `Reading.avg`（行程汇总的「近期电耗」）恢复显示 `RecentEnergy.average()`，卡片文案改回「最近 50 km」，满 3 km 才显示。
+- 云朵 OEM 的 `recent20` 仍由 `EnergyCenterReader` 读取并写日志，但只用于行程 / 本月 / 长期能耗的区间对账，不再直接决定预估续航与近期电耗。
+- 实车验证口径随之调整：`verify_yunduo.py` 的断言改为检查 `energyKm ≈ 100 × usable / rate`，以及行程消耗续航与 `rate` 一致。
 
 ## 6. 驻车功率与 `auxKw`
 
@@ -133,7 +138,7 @@ if (Double.isFinite(recentRate)) return recentRate;   // 云朵：直接用 OEM 
 
 | 情况 | 行为 |
 |---|---|
-| `energycenter` 库不可读（无权限 / 被清 / 格式变化） | `EnergyCenterReader` 全部返回 `NaN`；`recent20` 显示 `—`；预估续航回退上游融合算法；`Journey` 不做 OEM 校准，改用 `V×I` 功率积分（偏低，但不崩） |
+| `energycenter` 库不可读（无权限 / 被清 / 格式变化） | `EnergyCenterReader` 全部返回 `NaN`；`BatteryFlow` 回退 `V×I` 功率积分（偏低，但不崩）；预估续航与近期电耗不受影响（上游融合算法） |
 | 曲线保留范围短于统计窗口（如本月里程 > 曲线里程） | `kwhBetween` 的 `baseX − startX > 0.5 km` 保护返回 `NaN`，本月/行程保持上一次校准值或积分值，不会把旧里程算进来 |
 | 校准系数超出 0.5–3 | 丢弃本次校准，等下一个曲线点 |
 | 车辆信号瞬时异常（里程回退、SOC 跳变 > 12%、超速里程） | `RangeModel.accept()` 直接丢弃该样本 |
@@ -144,10 +149,10 @@ if (Double.isFinite(recentRate)) return recentRate;   // 云朵：直接用 OEM 
 | 逻辑 | 文件 |
 |---|---|
 | 读 OEM 库、`recent20`、`kwhBetween` | `src/.../EnergyCenterReader.java` |
-| 采样注入、三处校准入口 | `src/.../RangeService.java`（`sample()`） |
-| `rate()`、`recentRate`、`calibrateMonth`、`calibrateHistory` | `src/.../RangeModel.java` |
+| 采样注入、校准入口 | `src/.../RangeService.java`（`sample()`） |
+| `rate()`（上游融合）、`calibrateMonth` | `src/.../RangeModel.java` |
 | 行程分项与 `calibrate` / `Part.cltcKm` | `src/.../Journey.java` |
-| 长期窗口 `calibrate` | `src/.../EnergyHistory.java` |
-| 滚动窗口 `calibrate` | `src/.../RecentEnergy.java` |
+| 长期窗口（上游原版） | `src/.../EnergyHistory.java` |
+| 滚动窗口（上游原版） | `src/.../RecentEnergy.java` |
 | 计数器对账分支 | `src/.../BatteryFlow.java` |
-| 对应单元测试 | `tests/RangeTest.java`：`monthCalibration()`、`historyCalibration()`、`journeys()`、`energyDomain()` |
+| 对应单元测试 | `tests/RangeTest.java`：`monthCalibration()`、`dynamic()`、`journeys()`、`energyDomain()` |
