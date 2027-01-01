@@ -16,6 +16,10 @@ final class RangeModel {
     private static final int ENERGY_VERSION = 0x53520103, HISTORY_VERSION = 0x53520104;
     // 1.8.0 keeps the 1.7.x layout, so a downgrade can still read its statistics.
     private static final int MONTH_VERSION = 0x53520105, MAGIC = 0x53520106;
+    // Bumped when the stored estimate was produced by a calibration that has
+    // since been corrected; a restored older state realigns once on the next
+    // accepted sample instead of catching up over tens of kilometres.
+    private static final int ESTIMATE_EPOCH = 2;
     final RecentEnergy energy = new RecentEnergy();
     final EnergyHistory history = new EnergyHistory();
     final BatteryFlow flow = new BatteryFlow();
@@ -41,11 +45,16 @@ final class RangeModel {
     private double parkedSoc = Double.NaN, parkedRaw = Double.NaN;
     private long parkedAt;
     private double factoryAvg = Double.NaN;
+    // Set when an OEM calibration moves the blended rate by more than 3%.
+    // The next sample realigns the shown range instead of catching up over
+    // tens of kilometres; cleared as soon as it is applied. Not persisted.
+    private boolean recalibrated;
     double instrumentKm = Double.NaN, availableKwh = Double.NaN, ratedKwh = Double.NaN;
     double lastFullKwh = Double.NaN;
     private double energyOdo;
     // Set on restore, cleared by the first accepted sample. Not persisted.
     private boolean restored;
+    private int estimateEpoch = ESTIMATE_EPOCH;
 
     private static int date(Calendar c) {
         return c.get(Calendar.YEAR) * 1000 + c.get(Calendar.DAY_OF_YEAR);
@@ -241,8 +250,15 @@ final class RangeModel {
         double target = lastSoc <= 0 ? 0 : targetKm(bySoc);
         // After an upgrade or a restart, a parked car may take the new target at once.
         boolean realign = restored && distance == 0;
+        // A state saved under an older calibration epoch realigns once, whether
+        // parked or already moving, so a corrected rate is not stuck behind a
+        // slow catch-up for the next tens of kilometres.
+        boolean migrated = restored && estimateEpoch < ESTIMATE_EPOCH;
+        if (restored) estimateEpoch = ESTIMATE_EPOCH;
         restored = false;
-        if (rebase || realign || lastSoc <= 0) {
+        boolean recal = recalibrated;
+        recalibrated = false;
+        if (rebase || realign || migrated || recal || lastSoc <= 0) {
             estimate = target;
             odoAtStep = lastOdo;
             return;
@@ -370,6 +386,41 @@ final class RangeModel {
         monthCalibrated = true;
     }
 
+    /**
+     * Reconcile the rolling 50 km window with the OEM counter difference over
+     * exactly the window's distance. On Yunduo the drive-unit power integral
+     * omits climate and low-voltage loads, so the recent card would read ~35%
+     * low and drag the range estimate with it; anchoring it to the same counter
+     * as the trip and month cards keeps every reading on one scale.
+     */
+    void calibrateRecent(double kwh) {
+        if (!Double.isFinite(kwh) || kwh <= 0) return;
+        double km = energy.distance(), measured = energy.measuredDistance();
+        if (km < RecentEnergy.MIN_KM || !Double.isFinite(measured) || measured < km - 0.5) return;
+        double before = rate();
+        energy.calibrate(100 * kwh / km);
+        rateMoved(before);
+    }
+
+    /**
+     * Reconcile the long-term average with the OEM counter difference over
+     * exactly the retained history distance. Heals the low readings left by
+     * drive-power-only integration, including old state.
+     */
+    void calibrateHistory(double kwh) {
+        if (!Double.isFinite(kwh) || kwh <= 0) return;
+        if (history.distance() < 10) return; // same threshold as EnergyHistory.average()
+        double before = rate();
+        history.calibrate(kwh);
+        rateMoved(before);
+    }
+
+    private void rateMoved(double before) {
+        double after = rate();
+        if (Double.isFinite(before) && Double.isFinite(after) && before > 0
+                && Math.abs(after - before) > 0.03 * before) recalibrated = true;
+    }
+
     boolean accept(Sample s) {
         if (!s.valid()) return false;
         Calendar now = Calendar.getInstance();
@@ -461,6 +512,7 @@ final class RangeModel {
         flow.write(out);
         // Appended without a new version: older releases ignore it and still read the rest.
         out.writeDouble(initialKm); out.writeDouble(initialSoc);
+        out.writeInt(estimateEpoch);
     }
 
     private void importMonth() {
@@ -520,8 +572,17 @@ final class RangeModel {
                     m.initialKm = km;
                     m.initialSoc = soc;
                 }
+                try {
+                    int epoch = in.readInt();
+                    m.estimateEpoch = epoch >= 0 && epoch <= ESTIMATE_EPOCH ? epoch : 0;
+                } catch (EOFException noEpoch) {
+                    m.estimateEpoch = 0; // saved before the calibration epoch existed
+                }
             } catch (EOFException older) {
                 // Written by v0.1.0: taken from the next cluster reading.
+                // Those files predate the Yunduo calibration and keep the
+                // upstream smooth behaviour on upgrade, so no realign.
+                m.estimateEpoch = ESTIMATE_EPOCH;
             }
         }
         m.restored = true;

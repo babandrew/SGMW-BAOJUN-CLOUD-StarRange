@@ -1,5 +1,14 @@
 # 更新记录
 
+## v1.0.2（2026-12-31）
+
+- **修复近期电耗偏低**：恢复 `RecentEnergy.calibrate()` / `EnergyHistory.calibrate()` 与 `RangeModel.calibrateRecent()` / `calibrateHistory()`，`RangeService` 在每个新 OEM 曲线点把最近 50 km 窗口与长期平均分别锚定到 `Point.total_y` 的区间差分。云朵驱动端功率积分只有真实净电量的约 65%，v1.0.1 回退上游后「近期电耗」读数 8.57 而 OEM 实际为 12.8。
+- **修复预估续航**：融合电耗 `rate()` 的长期与最近 50 km 输入回到 OEM 口径（实车 13.00），满电续航由虚高的 458 km 回到约 358 km，SOC 19% 时预估续航由 16.3 km 回到 67.5 km（CLTC 85 km）；历史里程超过 OEM 曲线保留的 ~100 km 时，用曲线全段平均电耗缩放长期平均（`EnergyCenterReader.availableRate()`）。
+- **校准后立即对齐**：`rate()` 被校准改变超过 3% 时（`recalibrated` 标记）下一次采样直接把 `estimate` 对齐到目标；状态文件追加 `ESTIMATE_EPOCH`（2），旧版（无该字段）状态在升级后首次采样对齐一次，不再需要慢速追赶几十公里。v0.1.0 等更早格式保持上游平滑行为。
+- **能耗库权限自愈**：车机在部分重启 / Room checkpoint 后把 `energycenter` 重置为 `660 system:system`，应用随之读不到库（此前静默回退功率积分）。`EnergyCenterReader` 现检测不可读时经本机调试服务 `chmod 644`（限频 60 s），并先清理旧缓存 WAL 再拷贝，避免主库与 WAL 错配。
+- 版本号 `versionCode 30 / versionName 1.0.2`；单元测试 440 → 464 条（新增 `recentCalibration()`、`historyCalibration()`、`calibrationEpoch()`）；`verify_yunduo.py` 新增「近期电耗按最近 50 km OEM 口径校准」检查，实车 21/21 PASS（`CAR_DATA_OK`）。
+- 预编译包：`prebuilt/YunduoRange-v1.0.2.apk`。
+
 ## v1.0.1（2026-12-31）
 
 - **预估续航改回上游算法**：`RangeModel.rate()` 恢复「先验 + 长期平均 + 最近 50 km 滚动窗口」融合，删除 `recentRate` 字段与注入逻辑；`Reading.message()` 文案恢复「将根据车辆实时状态显示预估续航里程」。

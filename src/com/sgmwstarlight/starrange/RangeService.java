@@ -117,6 +117,20 @@ public final class RangeService extends Service {
                     // month card, not a mix of drive power, regen and parked loads.
                     double monthKwh = EnergyCenterReader.kwhBetween(this, oemX - model.monthlyKm);
                     if (Double.isFinite(monthKwh)) model.calibrateMonth(monthKwh);
+                    // The recent 50 km card and the blended range rate need the
+                    // same anchor: the drive-unit power integral alone is ~35%
+                    // low on Yunduo.
+                    double recentKwh = EnergyCenterReader.kwhBetween(this, odo - model.energy.distance());
+                    if (Double.isFinite(recentKwh)) model.calibrateRecent(recentKwh);
+                    double histKm = model.history.distance();
+                    double histKwh = EnergyCenterReader.kwhBetween(this, odo - histKm);
+                    if (!Double.isFinite(histKwh)) {
+                        // The OEM curve keeps ~100 km; when history is longer,
+                        // scale it to the average of the span the curve does cover.
+                        double spanRate = EnergyCenterReader.availableRate(this);
+                        if (Double.isFinite(spanRate)) histKwh = spanRate * histKm / 100;
+                    }
+                    if (Double.isFinite(histKwh)) model.calibrateHistory(histKwh);
                 } catch (RuntimeException e) {
                     Log.w(TAG, "Energy curve reconciliation skipped", e);
                 }

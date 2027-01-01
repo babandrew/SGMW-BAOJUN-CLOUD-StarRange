@@ -297,7 +297,7 @@ public class RangeTest {
         same(migrated.history.distance(),50); same(migrated.history.average(),18);
         same(migrated.lastFullKwh,52); same(migrated.sinceKm,60);
         same(restore(save(migrated)).history.distance(),50);
-        try { restore(java.util.Arrays.copyOf(newFile,newFile.length-17)); throw new AssertionError("truncated history"); }
+        try { restore(java.util.Arrays.copyOf(newFile,newFile.length-21)); throw new AssertionError("truncated history"); }
         catch (IOException expected) { checks++; }
         // Only the appended starting value is cut: the statistics must survive.
         same(restore(java.util.Arrays.copyOf(newFile,newFile.length-1)).history.distance(),60);
@@ -400,6 +400,98 @@ public class RangeTest {
         m.calibrateMonth(Double.NaN); m.calibrateMonth(-1);
         same(m.monthlyKwh, 0.020);
         ok(new Reading(m).used.equals("0.0"), "calibrated month energy is displayed");
+    }
+
+    private static void recentCalibration() throws Exception {
+        RangeModel m = new RangeModel();
+        // 60 km of ordinary driving fills the 50 km window from power only (15 kWh/100km).
+        for (int i = 0; i <= 3600; i++) {
+            Sample s = measured(i, i / 60.0, 60, 30);
+            s.gear = 12; s.kw = 9;
+            push(m, s);
+        }
+        double km = m.energy.distance();
+        same(km, 50); same(m.average(), 15);
+        double before = m.remainingKm();
+        // The OEM counter reports 13.3 over the same window (power integral is too low).
+        m.calibrateRecent(km * 13.3 / 100);
+        near(m.average(), 13.3, 0.01, "recent window uses the OEM counter");
+        ok(m.rate() > 13.3 && m.rate() < 15, "blended rate follows the calibrated window: " + m.rate());
+        same(m.remainingKm(), before); // the shown value only moves on the next sample
+        // The corrected rate realigns the shown range on the next sample, instead
+        // of crawling towards the new target for tens of kilometres.
+        push(m, measured(3601, 60, 60, 29.9));
+        near(m.remainingKm(), m.energyKm(), 0.02, "range realigns after a large rate correction");
+        m.calibrateRecent(km * 13.3 / 100);
+        near(m.average(), 13.3, 0.01, "recent calibration is idempotent");
+        m.calibrateRecent(Double.NaN); m.calibrateRecent(-1); m.calibrateRecent(0);
+        near(m.average(), 13.3, 0.01, "invalid counter is ignored");
+        RangeModel r = restore(save(m));
+        near(r.average(), 13.3, 0.01, "calibrated window survives restart");
+        // The window is skipped when the measured part is shorter than the window.
+        RecentEnergy partial = new RecentEnergy();
+        partial.add(10, 1.0); partial.add(1, Double.NaN);
+        partial.calibrate(20);
+        ok(Double.isNaN(partial.average()), "partial window is not calibrated");
+        // An implausible factor is ignored rather than corrupting the buckets.
+        m.calibrateRecent(km * 60 / 100);
+        near(m.average(), 13.3, 0.01, "out-of-range calibration factor is rejected");
+    }
+
+    private static void calibrationEpoch() throws Exception {
+        RangeModel m = new RangeModel();
+        for (int i = 0; i <= 3600; i++) {
+            Sample s = measured(i, i / 60.0, 60, 30);
+            s.gear = 12; s.kw = 9;
+            push(m, s);
+        }
+        m.calibrateRecent(50 * 13.3 / 100);
+        push(m, measured(3601, 60, 60, 29.9));
+        setEstimate(m, 40); // an estimate saved while the old calibration was in force
+        byte[] saved = save(m);
+        RangeModel legacy = restore(java.util.Arrays.copyOf(saved, saved.length - 4)); // no epoch marker
+        same(legacy.remainingKm(), 40);
+        Sample go = measured(3602, 60.01, 60, 29.9);
+        go.gear = 12; go.kw = 9;
+        push(legacy, go);
+        near(legacy.remainingKm(), legacy.energyKm(), 0.05, "legacy state realigns on the first sample");
+        RangeModel current = restore(saved);
+        double keep = current.remainingKm();
+        Sample next = measured(3602, 60.01, 60, 29.9);
+        next.gear = 12; next.kw = 9;
+        push(current, next);
+        ok(current.remainingKm() < keep && current.remainingKm() > keep - 0.05,
+                "current state keeps the smooth debit after restart");
+    }
+
+    private static void historyCalibration() throws Exception {
+        RangeModel m = new RangeModel();
+        for (int i = 0; i <= 720; i++) {
+            Sample s = measured(i, i / 60.0, 60, 30);
+            s.gear = 12; s.kw = 9;
+            push(m, s);
+        }
+        double km = m.history.distance();
+        ok(km >= 10, "history evidence built");
+        same(m.history.average(), 15);
+        double oem = km * 13.8 / 100;
+        m.calibrateHistory(oem);
+        near(m.history.average(), 13.8, 0.01, "long-term average uses the OEM counter");
+        near(m.average(), 15, 0.01, "window keeps its own span");
+        ok(new Reading(m).longRate.equals("13.8"), "chart average label is calibrated");
+        m.calibrateHistory(oem);
+        near(m.history.average(), 13.8, 0.01, "history calibration is idempotent");
+        m.calibrateHistory(Double.NaN); m.calibrateHistory(-1);
+        near(m.history.average(), 13.8, 0.01, "invalid counter is ignored");
+        RangeModel r = restore(save(m));
+        near(r.history.average(), 13.8, 0.01, "calibrated history survives restart");
+        // A higher counter reading (new curve point) replaces, never adds.
+        m.calibrateHistory(oem * 1.02);
+        near(m.history.average(), 14.076, 0.02, "each new point replaces the span energy");
+        // A rate near 13 keeps the full range on the real pack, not on the low integral.
+        m.calibrateRecent(km * 12.8 / 100);
+        double rate = m.rate();
+        ok(rate > 12.8 && rate < 14.5, "blended rate sits between window and history: " + rate);
     }
 
     private static void regeneration() throws Exception {
@@ -577,13 +669,13 @@ public class RangeTest {
         // Upgrade from the public v0.1.0, whose file ends before the new fields.
         RangeModel old=new RangeModel();
         push(old,hybrid(0,0,59,Double.NaN,12.1,20.5));
-        byte[] full=save(old), v010=java.util.Arrays.copyOf(full,full.length-16);
+        byte[] full=save(old), v010=java.util.Arrays.copyOf(full,full.length-20);
         RangeModel upgraded=restore(v010); same(upgraded.remainingKm(),224.2);
         push(upgraded,hybrid(60,0,59,81,12.1,20.5)); same(upgraded.remainingKm(),0.75*81);
 
         // The owner's car has learned more than 50 km: nothing may change.
         RangeModel car=carState(); full=save(car);
-        RangeModel after=restore(java.util.Arrays.copyOf(full,full.length-16));
+        RangeModel after=restore(java.util.Arrays.copyOf(full,full.length-20));
         for(int i=1;i<=600;i++) {
             // A very different CLTC reading must not matter to the upgraded one.
             Sample x=measured(60+i,i/60.0,87-i/300,44.3-0.2*i/60.0), y=measured(60+i,i/60.0,87-i/300,44.3-0.2*i/60.0);
@@ -951,6 +1043,7 @@ public class RangeTest {
     public static void main(String[] args) throws Exception {
         TimeZone.setDefault(TimeZone.getTimeZone("Asia/Shanghai"));
         gauge(); day(); learning(); parked(); energy(); dynamic(); longTerm(); monthly(); monthCalibration();
+        recentCalibration(); historyCalibration(); calibrationEpoch();
         regeneration(); upgrade(); energyDomain(); firstLaunch(); coldNight(); journeys(); tripLog(); adbShell();
         if(args.length>0) {
             RangeModel m=restore(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(args[0])));

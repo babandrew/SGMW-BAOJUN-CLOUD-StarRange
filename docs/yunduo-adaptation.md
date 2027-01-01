@@ -72,15 +72,15 @@
 - **P 挡 `VEC_CURRENT_POWER` 恒报 0**，用 `V×I` 兜底得到真实待机功率（实测 0.228–0.261 kW），`auxKw` 学习到 0.24–0.26 kW；
 - 完整属性清单（382 项命名）：`tools/yunduo/yunduo_vhal_named.txt`；运行时全量主动读：`python tools/yunduo/probe_yunduo.py --adb --host <车机IP> --port 5557`，或 `dumpsys activity service com.sgmwstarlight.starrange/.RangeService vhal`。
 
-### 2.4 能耗数据源与三处口径校准
+### 2.4 能耗数据源与四处口径校准
 
 详见 [数据口径与校准原理](calibration.md)，这里只列要点与实车对比：
 
-- **近 20 km 平均电耗（仅用于对账）**：`energycenter` 库 `Point` 表，`recent20 = (total_y_last − total_y_first) / (x_last − x_first) × 100`；DAC 需放开：父目录 755、db 644。
-- **预估续航 / 近期电耗**：2026-12-31 起改回上游算法。`RangeModel.rate()` 用「先验 + 长期 + 最近 50 km 滚动窗口」融合，`Reading.avg` 显示 `RecentEnergy` 最近 50 km；`recent20` 只保留读取与日志，不再直接决定这两项。
-- **行程电耗**：`VEC_CURRENT_POWER` 只报驱动端，`BatteryFlow` 积分只有 OEM 净电量约 55%；`cltcKm` 原用 SOC 掉格 × CLTC 标度被放大约 2.3 倍。修复：用 `Point.total_y` 填 `s.discharge` 走计数器对账；每个新曲线点 `Journey.calibrate()` 幂等缩放分项；`Part.cltcKm = 100 × kwh ÷ 当前电耗率`。
+- **近 20 km 平均电耗（仅用于日志对账）**：`energycenter` 库 `Point` 表，`recent20 = (total_y_last − total_y_first) / (x_last − x_first) × 100`；DAC 需放开：父目录 755、db 644。车机在部分重启 / Room checkpoint 后会重置为 660，v1.0.2 起 `EnergyCenterReader` 经本机调试服务自动 `chmod 644` 自愈（60 s 限频）。
+- **预估续航 / 近期电耗**：沿用上游融合结构——`RangeModel.rate()` 用「先验 + 长期 + 最近 50 km 滚动窗口」融合，`Reading.avg` 显示 `RecentEnergy` 最近 50 km。云朵上长期平均与最近 50 km 窗口分别在每个新曲线点用 `Point.total_y` 的同里程差分校准（`calibrateRecent` / `calibrateHistory`）；不校准时功率积分偏低约 35%（v1.0.1 实测近期电耗 8.57 vs OEM 12.8）。
+- **行程电耗**：`VEC_CURRENT_POWER` 只报驱动端，`BatteryFlow` 积分只有 OEM 净电量约 65%；`cltcKm` 原用 SOC 掉格 × CLTC 标度被放大约 2.3 倍。修复：用 `Point.total_y` 填 `s.discharge` 走计数器对账；每个新曲线点 `Journey.calibrate()` 幂等缩放分项；`Part.cltcKm = 100 × kwh ÷ 当前电耗率`。
 - **本月消耗电量**：改由 `EnergyCenterReader.kwhBetween(oemX − monthlyKm)` + `RangeModel.calibrateMonth()`；`kwhBetween` 有 `baseX − startX > 0.5 km` 边界，避免窗口超出曲线保留范围时把旧行驶算进本月。
-- **长期平均（图表「平均」）**：`BatteryFlow` 每段按 OEM 计数器对账，`EnergyHistory` 直接累计 OEM 口径净电量；不再用 `calibrateHistory` 覆盖。
+- **长期平均（图表「平均」）**：`RangeModel.calibrateHistory()` → `EnergyHistory.calibrate()` 用 OEM 计数器差分覆盖净电量；历史里程超出曲线保留的 ~100 km 时用 `EnergyCenterReader.availableRate()` 的全段平均电耗缩放。
 
 实车对比（修复前 → 修复后）：
 
@@ -122,7 +122,7 @@
 
 影响：应用不再申请悬浮窗与使用情况访问，状态栏不再常驻显示续航；打开应用即「行程汇总」。单元测试由 508 条变为 **454 条**（删除 `BarVisibility` 相关 54 条）。
 
-## 4. 实车验收（20 项）
+## 4. 实车验收（21 项）
 
 `python tools/yunduo/verify_yunduo.py --host <车机IP> --port 5557`，v1.0.0 输出见 `docs/verification-2026-12-29.txt`（`VERDICT: CAR_DATA_OK`）。实车关键值（2026-12-29 22:5x）：
 

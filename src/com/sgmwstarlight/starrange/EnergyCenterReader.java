@@ -21,11 +21,13 @@ final class EnergyCenterReader {
     private static final String DB_DIR = "/data/data/com.sgmw.lingos.setting/databases/";
     private static final String DB_NAME = "energycenter";
     private static final long TTL = 30000L;
+    private static final long HEAL_MS = 60000L;
     private static final double WINDOW_KM = 20.0;
     private static final double[] NONE = {Double.NaN, Double.NaN, Double.NaN};
 
     private static double cachedRate = Double.NaN, cachedX = Double.NaN, cachedTotal = Double.NaN;
     private static long cachedAt = -TTL;
+    private static long lastHeal;
 
     private EnergyCenterReader() {}
 
@@ -81,15 +83,66 @@ final class EnergyCenterReader {
         }
     }
 
+    /**
+     * Average net kWh/100km across the whole retained OEM curve (first to last
+     * point). Used when the retained history is longer than the curve, so the
+     * long-term average can still be anchored to the counter.
+     */
+    static synchronized double availableRate(Context context) {
+        double[] s = state(context);
+        File copy = new File(new File(context.getCacheDir(), "energycenter"), DB_NAME);
+        if (!Double.isFinite(s[1]) || !Double.isFinite(s[2]) || !copy.exists()) return Double.NaN;
+        try {
+            SQLiteDatabase db = SQLiteDatabase.openDatabase(copy.getAbsolutePath(),
+                    null, SQLiteDatabase.OPEN_READONLY);
+            try {
+                Cursor c = db.rawQuery("SELECT x,total_y FROM Point ORDER BY x ASC LIMIT 1", null);
+                double baseX = Double.NaN, base = Double.NaN;
+                if (c.moveToFirst()) { baseX = c.getDouble(0); base = c.getDouble(1); }
+                c.close();
+                double km = s[1] - baseX, kwh = s[2] - base;
+                if (!Double.isFinite(km) || !Double.isFinite(kwh) || km < 10 || kwh < 0) return Double.NaN;
+                double rate = 100 * kwh / km;
+                return rate >= 3 && rate <= 80 ? rate : Double.NaN;
+            } finally {
+                db.close();
+            }
+        } catch (Exception e) {
+            return Double.NaN;
+        }
+    }
+
+    /**
+     * The system resets the OEM database to 660 system:system on some boots and
+     * after Room checkpoints, which locks out this app. Re-open it through the
+     * head unit's own root debug service, at most once a minute.
+     */
+    private static void heal() {
+        long now = System.currentTimeMillis();
+        if (now - lastHeal < HEAL_MS) return;
+        lastHeal = now;
+        String problem = AutoGrant.shell("chmod 644 " + DB_DIR + DB_NAME + "*");
+        Log.i(TAG, "EnergyCenter permission heal " + (problem == null ? "ok" : problem));
+    }
+
     private static double[] load(Context context) {
         File dir = new File(context.getCacheDir(), "energycenter");
         if (!dir.exists() && !dir.mkdirs()) return NONE;
         File copy = new File(dir, DB_NAME);
+        File wal = new File(dir, DB_NAME + "-wal");
+        File shm = new File(dir, DB_NAME + "-shm");
+        File source = new File(DB_DIR + DB_NAME);
+        if (!source.canRead()) heal();
+        if (!source.canRead()) return NONE;
+        // Drop the previous snapshot first: a stale WAL paired with a newer
+        // main file would replay over unrelated pages.
+        if (wal.exists() && !wal.delete()) return NONE;
+        if (shm.exists() && !shm.delete()) return NONE;
+        copyIfPossible(source, copy);
+        if (!copy.exists()) return NONE;
         try {
-            copyIfPossible(new File(DB_DIR + DB_NAME), copy);
-            copyIfPossible(new File(DB_DIR + DB_NAME + "-wal"), new File(dir, DB_NAME + "-wal"));
-            copyIfPossible(new File(DB_DIR + DB_NAME + "-shm"), new File(dir, DB_NAME + "-shm"));
-            if (!copy.exists()) return NONE;
+            copyIfPossible(new File(DB_DIR + DB_NAME + "-wal"), wal);
+            copyIfPossible(new File(DB_DIR + DB_NAME + "-shm"), shm);
             SQLiteDatabase db = SQLiteDatabase.openDatabase(copy.getAbsolutePath(),
                     null, SQLiteDatabase.OPEN_READONLY);
             try {

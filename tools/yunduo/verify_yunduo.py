@@ -129,6 +129,16 @@ def main():
     m20 = re.search(r"EnergyCenter recent20=([\d.]+) kWh/100km", log)
     check("近 20 km 平均能耗已读取", bool(m20), f"{m20.group(1)} kWh/100km" if m20 else "EnergyCenter unavailable")
 
+    mwin = re.search(r"windowKm=([\d.]+) avg=([\d.]+)", svc)
+    if mwin and m20:
+        win_km, win_avg = map(float, mwin.groups())
+        r20 = float(m20.group(1))
+        ok = 3 <= win_avg <= 30 and abs(win_avg - r20) < 0.3 * r20
+        check("近期电耗按最近 50 km OEM 口径校准", ok,
+              f"window={win_km:.1f}km avg={win_avg:.2f} recent20={r20:.2f}")
+    else:
+        check("近期电耗按最近 50 km OEM 口径校准", False, "window avg or recent20 missing")
+
     mrate = re.search(r"usable=([\d.]+|NaN).*?energyKm=([\d.]+|NaN) rate=([\d.]+)", svc)
     blended = None
     if mrate:

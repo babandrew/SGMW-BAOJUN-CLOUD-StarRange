@@ -83,6 +83,19 @@ final class RecentEnergy {
         return found.toArray(new double[0][]);
     }
 
+    /**
+     * Scale measured bucket energy to an OEM-calibrated rate. Idempotent: once
+     * average() equals the target the factor is 1. Guarded against bogus meters.
+     */
+    void calibrate(double targetRate) {
+        if (!Double.isFinite(targetRate) || targetRate <= 0) return;
+        double current = average();
+        if (!Double.isFinite(current) || current <= 0) return;
+        double factor = targetRate / current;
+        if (factor < 0.5 || factor > 3) return;
+        for (Bucket b : bins) b.kwh *= factor;
+    }
+
     void write(DataOutput out) throws IOException {
         out.writeInt(bins.size());
         for (Bucket b : bins) {

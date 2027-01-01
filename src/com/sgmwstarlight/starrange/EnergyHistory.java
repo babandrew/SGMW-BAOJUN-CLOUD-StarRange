@@ -35,6 +35,19 @@ final class EnergyHistory {
         km += travel;
     }
 
+    /**
+     * Replace the accumulated energy with an OEM cumulative-counter difference
+     * covering exactly this retained distance. On Yunduo the drive-power integral
+     * omits climate and low-voltage loads, so only the counter is self-consistent.
+     */
+    void calibrate(double net) {
+        if (!Double.isFinite(net) || net < 0 || km < MIN_KM) return;
+        // add() retires observations beyond the fading memory proportionally;
+        // average() divides by min(km, MEMORY_KM), so keep the same convention.
+        netKwh = net * Math.min(km, MEMORY_KM) / km;
+        waitingKwh = 0;
+    }
+
     void chargeBoundary() { waitingKwh = 0; }
 
     void capacity(double rated, double justFilled) {

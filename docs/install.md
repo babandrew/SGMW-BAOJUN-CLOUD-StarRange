@@ -14,7 +14,7 @@
 | adbd 以 root 运行 | `adb -s <车机IP>:5557 shell id` | `uid=0(root)` |
 | 车机已开无线 ADB | `adb connect <车机IP>:5557` | `connected to <车机IP>:5557` |
 | 系统应用签名 / 权限方式可用 | `adb -s <车机IP>:5557 shell getprop ro.build.type` | `userdebug` |
-| 应用已安装 | `adb -s <车机IP>:5557 shell dumpsys package com.sgmwstarlight.starrange \| grep versionName` | `versionName=1.0.1`（首次安装前为空） |
+| 应用已安装 | `adb -s <车机IP>:5557 shell dumpsys package com.sgmwstarlight.starrange \| grep versionName` | `versionName=1.0.2`（首次安装前为空） |
 
 `<车机IP>` 是车机在你所在网络里的地址（车机热点或同一局域网）。端口固定 `5557`。
 
@@ -28,7 +28,7 @@
 
 ### 步骤
 
-1. 把 [`prebuilt/YunduoRange-v1.0.1.apk`](../prebuilt/YunduoRange-v1.0.1.apk) 拷到 U 盘，插到车机上，用文件管理器点击安装；或 `adb -s <车机IP>:5557 install -r YunduoRange-v1.0.1.apk`（普通安装，先装到 `/data/app`）。
+1. 把 [`prebuilt/YunduoRange-v1.0.2.apk`](../prebuilt/YunduoRange-v1.0.2.apk) 拷到 U 盘，插到车机上，用文件管理器点击安装；或 `adb -s <车机IP>:5557 install -r YunduoRange-v1.0.2.apk`（普通安装，先装到 `/data/app`）。
 2. 打开桌面 **「里程记录」**。
 3. 出现「云朵车机适配」弹窗 → 点 **一键完成适配**。
 4. 等待「正在完成车机适配」→ 提示「适配完成，车机即将重启」→ 车机自动重启（约 1 分钟）。
@@ -74,7 +74,7 @@ adb -s <车机IP>:5557 pull /system/etc/permissions/privapp-permissions-platform
 python tools/yunduo/merge_whitelist.py
 
 # ③ 部署 APK + 白名单并重启（--whitelist 才会推白名单并重启）
-STARRANGE_APK=prebuilt/YunduoRange-v1.0.1.apk \
+STARRANGE_APK=prebuilt/YunduoRange-v1.0.2.apk \
 python tools/yunduo/install_privapp.py --whitelist --host <车机IP> --port 5557
 ```
 
@@ -85,11 +85,11 @@ python tools/yunduo/install_privapp.py --whitelist --host <车机IP> --port 5557
 ### 2) 后续更新 APK（只换包，不动白名单、不重启）
 
 ```bash
-STARRANGE_APK=prebuilt/YunduoRange-v1.0.1.apk \
+STARRANGE_APK=prebuilt/YunduoRange-v1.0.2.apk \
 python tools/yunduo/install_privapp.py --host <车机IP> --port 5557
 ```
 
-### 3) 实车验收（20 项，只读）
+### 3) 实车验收（21 项，只读）
 
 ```bash
 python tools/yunduo/verify_yunduo.py --host <车机IP> --port 5557
@@ -97,24 +97,25 @@ python tools/yunduo/verify_yunduo.py --host <车机IP> --port 5557
 
 结束时最后一行应为 `VERDICT: CAR_DATA_OK`。脚本会自动把窗口切到「行程汇总」再抓 UI 层级（能耗页曲线动画期间 `uiautomator dump` 会报 `could not get idle state`，属正常现象）。验收报告默认写到 `tools/yunduo/verify_result.txt`，可用 `--out` 改路径。
 
-20 项清单：
+21 项清单：
 
 1. ADB 连通（`state=device` 且 `boot=1`）
 2. `/system/priv-app/StarRange/StarRange.apk` 存在且 SHA-256 与本地 APK 一致
-3. `/system/etc/permissions/privapp-permissions-platform.xml` 含 `com.sgmwstarlight.starrange` 与 `CAR_VENDOR_EXTENSION`
+3. `/system/etc/permissions/privapp-permissions-platform.xml` 或 `privapp-permissions-starrange.xml` 含 `com.sgmwstarlight.starrange` 与 `CAR_VENDOR_EXTENSION`
 4–8. `CAR_VENDOR_EXTENSION` / `CAR_MILEAGE` / `CAR_INFO` / `CAR_SPEED` / `CAR_ENERGY` 均已授予
 9. `RangeService` 采样有效（`soc` / `odo` / `remaining`）
 10. 近 20 km 平均电耗已读取（logcat `EnergyCenter recent20=…`）
-11. 预估续航按近 20 km 电耗估算（`rate ≈ recent20` 且 `energyKm ≈ 100×usable/recent20`）
-12. 云朵挡位映射与驻车功率有效（`gear ∈ {10,12,14}` 且 `power > 0`）
-13. 空调与设备估算已学习（`auxKw > 0`）
-14. OEM 累计电量计数器已接入（`out=… in=0.00`，`out > 1 kWh`）
-15. 行程能耗与消耗续航口径自洽（`行驶能耗` 在 3–30 且与近 20 km 同量级；`消耗续航 ≈ 100×kWh/近20km`）
-16. 本月消耗电量与里程口径自洽
-17. 长期平均电耗与 OEM 口径自洽（`historyKm ≥ 10`）
-18. `HVAC_CURRENT_POWER` 可读
-19. 顶部状态栏无遮挡（标题 `行程与能耗` 的 y ≥ 102）
-20. 近 30 秒 logcat 无 `FATAL EXCEPTION`
+11. 近期电耗按最近 50 km OEM 口径校准（`avg` 与 `recent20` 偏差 <30%，`windowKm ≈ 50`）
+12. 预估续航按融合电耗估算（`rate` 与 `energyKm ≈ 100×usable/rate`；BMS 可用电量被拒时走 SOC 兜底，`remaining > 0`）
+13. 云朵挡位映射与驻车功率有效（`gear ∈ {10,12,14}` 且 `power > 0`）
+14. 空调与设备估算已学习（`auxKw > 0`）
+15. OEM 累计电量计数器已接入（`out=… in=0.00`，`out > 1 kWh`）
+16. 行程能耗与消耗续航口径自洽（`行驶能耗` 在 3–30 且与融合同量级；`消耗续航 ≈ 100×kWh/融合电耗`）
+17. 本月消耗电量与里程口径自洽
+18. 长期平均电耗与 OEM 口径自洽（`historyKm ≥ 10`，与近 20 km 偏差 <50%）
+19. `HVAC_CURRENT_POWER` 可读
+20. 顶部状态栏无遮挡（标题 `行程与能耗` 的 y ≥ 102）
+21. 近 30 秒 logcat 无本应用 `FATAL EXCEPTION`
 
 ---
 
@@ -129,7 +130,7 @@ python tools/yunduo/verify_yunduo.py --host <车机IP> --port 5557
 ```bash
 adb -s <车机IP>:5557 shell "mount -o remount,rw /"
 adb -s <车机IP>:5557 shell "mkdir -p /system/priv-app/StarRange"
-adb -s <车机IP>:5557 push prebuilt/YunduoRange-v1.0.1.apk /system/priv-app/StarRange/StarRange.apk
+adb -s <车机IP>:5557 push prebuilt/YunduoRange-v1.0.2.apk /system/priv-app/StarRange/StarRange.apk
 adb -s <车机IP>:5557 push tools/yunduo/privapp-permissions-starrange.xml /system/etc/permissions/privapp-permissions-starrange.xml
 adb -s <车机IP>:5557 shell "chmod 755 /system/priv-app/StarRange; chmod 644 /system/priv-app/StarRange/StarRange.apk /system/etc/permissions/privapp-permissions-starrange.xml"
 adb -s <车机IP>:5557 shell "chmod 755 /data/data/com.sgmw.lingos.setting /data/data/com.sgmw.lingos.setting/databases; chmod 644 /data/data/com.sgmw.lingos.setting/databases/energycenter*"
